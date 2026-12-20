@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import * as SplashScreen from 'expo-splash-screen';
@@ -29,6 +29,10 @@ const AppShell: React.FC = () => {
   const { theme } = useApp();
   const [showSplash, setShowSplash] = useState(true);
 
+  const handleSplashFinish = useCallback(() => {
+    setShowSplash(false);
+  }, []);
+
   return (
     <View style={[styles.root, { backgroundColor: theme.canvas }]}>
       <StatusBar style={theme.isDark ? 'light' : 'dark'} />
@@ -37,23 +41,25 @@ const AppShell: React.FC = () => {
       </NavigationContainer>
       <PaymentOutcomeModal />
       <RecoveryModal />
-      {showSplash && <SplashBabyCroc onFinish={() => setShowSplash(false)} />}
+      {showSplash && <SplashBabyCroc onFinish={handleSplashFinish} />}
     </View>
   );
 };
 
 export default function App() {
-  const [fredokaLoaded] = useFredoka({
+  const [fredokaLoaded, fredokaError] = useFredoka({
     Fredoka_600SemiBold,
     Fredoka_700Bold,
   });
-  const [jakartaLoaded] = useJakarta({
+  const [jakartaLoaded, jakartaError] = useJakarta({
     PlusJakartaSans_600SemiBold,
     PlusJakartaSans_700Bold,
     PlusJakartaSans_800ExtraBold,
   });
 
-  const fontsReady = fredokaLoaded && jakartaLoaded;
+  const fontsReady =
+    (fredokaLoaded || Boolean(fredokaError)) &&
+    (jakartaLoaded || Boolean(jakartaError));
 
   useEffect(() => {
     if (fontsReady) {
