@@ -30,7 +30,7 @@ import { NeoCard } from '../../components/NeoCard';
 import { useApp } from '../../context/AppContext';
 import { RootStackParamList } from '../../navigation/RootNavigator';
 import { updateUserProfile } from '../../services/firebase';
-import { CARD_SKINS, FONTS, NEO_STYLE } from '../../theme/palettes';
+import { CARD_SKINS, FONTS } from '../../theme/palettes';
 import { CardSkinId } from '../../types';
 import { formatUsdMask } from '../../utils/currency';
 import { getCardLastFour } from '../../utils/roles';
@@ -47,7 +47,7 @@ const DAGGER_CARD_ART = require('../../../assets/dagger-card.png');
  *   unique card number (`4920 •••• •••• XXXX`), live `$` Swamp Volume, and member date
  *   dynamically layered over the same shared Dagger Edition card template.
  * - Multi-layered frosted glassmorphism (`BlurView`) + holographic specular sheen
- * - Gyroscope (`DeviceMotion` 32ms) + Touch Pan 3D tilt (±18deg) + Tap-to-Flip 180°
+ * - Gyroscope (`DeviceMotion` 32ms, safely guarded) + Touch Pan 3D tilt (±18deg) + Tap-to-Flip 180°
  */
 export const DaggerCardScreen: React.FC = () => {
   const navigation = useNavigation<NavProp>();
@@ -95,23 +95,27 @@ export const DaggerCardScreen: React.FC = () => {
     return 'DAGGER HOLDER';
   }, [isCrocodile, stats.paidVolume]);
 
-  // Hardware Gyroscope Tilt (throttled to 32ms ~30Hz for battery efficiency)
+  // Hardware Gyroscope Tilt (throttled to 32ms ~30Hz, safely guarded for devices without gyroscope)
   useEffect(() => {
     if (!isFocused) return;
-
-    DeviceMotion.setUpdateInterval(32);
-    const sub = DeviceMotion.addListener((motion) => {
-      if (!motion.rotation) return;
-      const beta = motion.rotation.beta ?? 0;
-      const gamma = motion.rotation.gamma ?? 0;
-      const targetX = Math.max(-14, Math.min(14, (beta - 0.5) * 18));
-      const targetY = Math.max(-16, Math.min(16, gamma * 22));
-      rotateX.value = withSpring(targetX, { damping: 18, stiffness: 120 });
-      rotateY.value = withSpring(targetY, { damping: 18, stiffness: 120 });
-    });
+    let sub: { remove: () => void } | null = null;
+    try {
+      DeviceMotion.setUpdateInterval(32);
+      sub = DeviceMotion.addListener((motion) => {
+        if (!motion.rotation) return;
+        const beta = motion.rotation.beta ?? 0;
+        const gamma = motion.rotation.gamma ?? 0;
+        const targetX = Math.max(-14, Math.min(14, (beta - 0.5) * 18));
+        const targetY = Math.max(-16, Math.min(16, gamma * 22));
+        rotateX.value = withSpring(targetX, { damping: 18, stiffness: 120 });
+        rotateY.value = withSpring(targetY, { damping: 18, stiffness: 120 });
+      });
+    } catch {
+      // Sensor unavailable on this device — touch pan tilt still works
+    }
 
     return () => {
-      sub.remove();
+      sub?.remove();
     };
   }, [isFocused, rotateX, rotateY]);
 
@@ -269,7 +273,12 @@ export const DaggerCardScreen: React.FC = () => {
                     </Text>
                   </View>
 
-                  <BlurView experimentalBlurMethod="dimezisBlurView" intensity={30} tint="dark" style={styles.tierGlass}>
+                  <BlurView
+                    experimentalBlurMethod="dimezisBlurView"
+                    intensity={30}
+                    tint="dark"
+                    style={styles.tierGlass}
+                  >
                     <Text style={[styles.tierText, { color: skin.accent }]}>
                       {tierBadge}
                     </Text>
@@ -326,7 +335,12 @@ export const DaggerCardScreen: React.FC = () => {
                 </Text>
 
                 {/* Bottom Frosted Glass Strip: Dynamic Croc Holder Name + Valid Thru */}
-                <BlurView experimentalBlurMethod="dimezisBlurView" intensity={35} tint="dark" style={styles.bottomGlassStrip}>
+                <BlurView
+                  experimentalBlurMethod="dimezisBlurView"
+                  intensity={35}
+                  tint="dark"
+                  style={styles.bottomGlassStrip}
+                >
                   <View style={{ flex: 1, marginRight: 10 }}>
                     <Text style={styles.holderLabel}>CARDHOLDER</Text>
                     <Text
@@ -394,7 +408,8 @@ export const DaggerCardScreen: React.FC = () => {
         {/* Frosted Glass Live Cardholder Metrics Strip */}
         <View style={styles.glassKpiRow}>
           <NeoCard backgroundColor="transparent" style={styles.glassKpiCard}>
-            <BlurView experimentalBlurMethod="dimezisBlurView"
+            <BlurView
+              experimentalBlurMethod="dimezisBlurView"
               intensity={38}
               tint={theme.isDark ? 'dark' : 'light'}
               style={styles.glassKpiInner}
@@ -409,7 +424,8 @@ export const DaggerCardScreen: React.FC = () => {
           </NeoCard>
 
           <NeoCard backgroundColor="transparent" style={styles.glassKpiCard}>
-            <BlurView experimentalBlurMethod="dimezisBlurView"
+            <BlurView
+              experimentalBlurMethod="dimezisBlurView"
               intensity={38}
               tint={theme.isDark ? 'dark' : 'light'}
               style={styles.glassKpiInner}
