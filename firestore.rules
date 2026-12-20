@@ -1,0 +1,125 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Replace 'payer@example.com' below with the EXACT same email set in `.env` (EXPO_PUBLIC_CROCODILE_EMAIL)
+    function isEmailVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isDesignatedCrocodileEmail() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == 'payer@example.com';
+    }
+
+    // Super-Admin Sandbox Testing Account ("Toyota Randhani")
+    // Can test both Payer & Requester modes on one phone with 100% isolated transactions.
+    function isSuperAdmin() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == 'admin@crocodilepay.in';
+    }
+
+    // Only a VERIFIED owner of the designated email can operate the Original Crocodile Mode
+    function isVerifiedCrocodile() {
+      return isEmailVerified() && isDesignatedCrocodileEmail();
+    }
+
+    // 0. Primary Crocodile Auto-Pairing Registry (STRICTLY Original Crocodile only — Super-Admin cannot overwrite)
+    match /swamp_config/primary_crocodile {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedCrocodile()
+        && request.resource.data.crocodileUid == request.auth.uid;
+    }
+
+    // 1. User Profiles: Strict owner write + role-lock enforcement + Super-Admin sandbox mode switching
+    match /users/{userId} {
+      allow read: if request.auth != null && (
+        request.auth.uid == userId ||
+        isVerifiedCrocodile() ||
+        resource.data.pairedCrocodileUid == request.auth.uid ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.pairedCrocodileUid == userId
+        )
+      );
+
+      // Initial profile creation is allowed immediately on signup (before email verification click),
+      // while strictly locking activeMode to the email rule (Super-Admin may freely toggle modes).
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && (
+          (isSuperAdmin() && request.resource.data.activeMode in ['crocodile', 'croc_holder']) ||
+          (isDesignatedCrocodileEmail() && request.resource.data.activeMode == 'crocodile') ||
+          (!isDesignatedCrocodileEmail() && !isSuperAdmin() && request.resource.data.activeMode == 'croc_holder')
+        );
+    }
+
+    // 1b. Optional Pairing Code Directory (Original Crocodile fallback)
+    match /pairing_codes/{code} {
+      allow read: if isEmailVerified() || isSuperAdmin();
+      allow create, update: if isVerifiedCrocodile()
+        && request.resource.data.crocodileUid == request.auth.uid;
+      allow delete: if isVerifiedCrocodile()
+        && resource.data.crocodileUid == request.auth.uid;
+    }
+
+    // 2. Payment Requests: Strict Role, Verified-Email & Super-Admin Sandbox Isolation
+    match /payment_requests/{reqId} {
+      allow read: if (isEmailVerified() || isSuperAdmin()) && (
+        resource.data.crocHolderUid == request.auth.uid ||
+        resource.data.crocodileUid == request.auth.uid
+      );
+
+      // Create rules:
+      // A) Regular verified Croc Holder creates a PENDING request for the Original Crocodile
+      // B) Super-Admin creates a PENDING request STRICTLY to their OWN uid (100% isolated from Original Crocodile)
+      allow create: if request.resource.data.status == 'PENDING'
+        && request.resource.data.amount is number
+        && request.resource.data.amount >= 1
+        && request.resource.data.amount <= 100000
+        && (
+          (
+            isEmailVerified()
+            && !isDesignatedCrocodileEmail()
+            && !isSuperAdmin()
+            && request.resource.data.crocHolderUid == request.auth.uid
+          )
+          ||
+          (
+            isSuperAdmin()
+            && request.resource.data.crocHolderUid == request.auth.uid
+            && request.resource.data.crocodileUid == request.auth.uid
+          )
+        );
+
+      // Immutable core fields (amount, upiId, creator) cannot be modified after creation
+      allow update: if (isEmailVerified() || isSuperAdmin())
+        && request.resource.data.amount == resource.data.amount
+        && request.resource.data.merchantDetails.upiId == resource.data.merchantDetails.upiId
+        && request.resource.data.crocHolderUid == resource.data.crocHolderUid
+        && (
+          // Croc Holder (or Super-Admin in requester mode) can cancel or expire while still PENDING
+          (resource.data.crocHolderUid == request.auth.uid
+            && resource.data.status == 'PENDING'
+            && request.resource.data.status in ['UNPAID_CANCELLED', 'EXPIRED'])
+          ||
+          // Original verified Crocodile transitions execution statuses for their requests
+          (isVerifiedCrocodile()
+            && resource.data.crocodileUid == request.auth.uid
+            && request.resource.data.status in [
+              'PROCESSING', 'PAID', 'UNPAID_CANCELLED', 'UNPAID_FAILED', 'BANK_PENDING', 'EXPIRED'
+            ])
+          ||
+          // Super-Admin transitions execution statuses ONLY for their own isolated sandbox requests
+          (isSuperAdmin()
+            && resource.data.crocodileUid == request.auth.uid
+            && resource.data.crocHolderUid == request.auth.uid
+            && request.resource.data.status in [
+              'PROCESSING', 'PAID', 'UNPAID_CANCELLED', 'UNPAID_FAILED', 'BANK_PENDING', 'EXPIRED'
+            ])
+        );
+    }
+  }
+}
