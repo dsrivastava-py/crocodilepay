@@ -14,9 +14,12 @@
       "backgroundColor": "#EBF7EE"
     },
     "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "bundleIdentifier": "com.devansh.crocodilepay"
+    },
     "android": {
       "package": "com.devansh.crocodilepay",
-      "versionCode": 2,
+      "versionCode": 3,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
@@ -64,8 +67,7 @@
             "minSdkVersion": 26,
             "kotlinVersion": "1.9.25",
             "enableProguardInReleaseBuilds": false,
-            "enableShrinkResourcesInReleaseBuilds": false,
-            "extraProguardRules": "-keep class com.onesignal.** { *; }\n-keep class com.swmansion.reanimated.** { *; }\n-keep class com.facebook.react.turbomodule.** { *; }\n-keep class com.horcrux.svg.** { *; }\n-keep class io.invertase.firebase.** { *; }\n-dontwarn com.onesignal.**"
+            "enableShrinkResourcesInReleaseBuilds": false
           }
         }
       ],
