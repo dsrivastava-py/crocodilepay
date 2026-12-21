@@ -1,11 +1,15 @@
-import React, { useCallback, useState } from 'react';
-import { LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  LayoutChangeEvent,
+  PanResponder,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
   interpolateColor,
-  runOnJS,
   useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
@@ -31,8 +35,8 @@ const TRACK_HEIGHT = 72;
 
 /**
  * Signature Animation B: "The Sad-to-Happy Toyota Fortuner Approval Slider"
- * Uses `maxSlideSV` SharedValue across all Reanimated worklets so layout width
- * is always accurate on every Android screen size with zero stale closures.
+ * Uses built-in PanResponder + Reanimated SharedValues so horizontal dragging
+ * works reliably inside Android <Modal> sheets and ScrollViews alike.
  */
 export const FortunerSlider: React.FC<FortunerSliderProps> = ({
   label = 'Slide Sad Fortuner to Rev...',
@@ -44,78 +48,115 @@ export const FortunerSlider: React.FC<FortunerSliderProps> = ({
 
   const maxSlideSV = useSharedValue(200);
   const translateX = useSharedValue(0);
-  const isCompleted = useSharedValue(false);
-  const lastHapticStep = useSharedValue(0);
+
+  const maxSlideRef = useRef(200);
+  const isCompletedRef = useRef(false);
+  const lastHapticStepRef = useRef(0);
+  const disabledRef = useRef(disabled);
+  const sfxEnabledRef = useRef(profile?.sfxEnabled ?? true);
+  const labelRef = useRef(label);
+  const onCompleteRef = useRef(onComplete);
+
+  useEffect(() => {
+    disabledRef.current = disabled;
+  }, [disabled]);
+
+  useEffect(() => {
+    sfxEnabledRef.current = profile?.sfxEnabled ?? true;
+  }, [profile?.sfxEnabled]);
+
+  useEffect(() => {
+    labelRef.current = label;
+    if (!isCompletedRef.current) {
+      setPhaseLabel(label);
+    }
+  }, [label]);
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const measured = Math.max(e.nativeEvent.layout.width - THUMB_WIDTH - 12, 40);
+    maxSlideRef.current = measured;
     maxSlideSV.value = measured;
   };
 
-  const triggerRevHaptic = useCallback(() => {
-    playCartoonFeedback('rev', profile?.sfxEnabled ?? true);
-  }, [profile?.sfxEnabled]);
-
-  const updatePhaseText = useCallback(
-    (pct: number) => {
-      if (pct < 0.3) {
-        setPhaseLabel(label);
-      } else if (pct < 0.75) {
-        setPhaseLabel('Revving 4x4 Turbo... 💨');
-      } else if (pct < 0.96) {
-        setPhaseLabel('FULL SEND! HAPPY FORTUNER! ⚡');
-      } else {
-        setPhaseLabel('NITRO CHOMP LAUNCHED! 🔥');
-      }
-    },
-    [label]
-  );
+  const updatePhaseText = useCallback((pct: number) => {
+    if (pct < 0.3) {
+      setPhaseLabel(labelRef.current);
+    } else if (pct < 0.75) {
+      setPhaseLabel('Revving 4x4 Turbo... 💨');
+    } else if (pct < 0.96) {
+      setPhaseLabel('FULL SEND! HAPPY FORTUNER! ⚡');
+    } else {
+      setPhaseLabel('NITRO CHOMP LAUNCHED! 🔥');
+    }
+  }, []);
 
   const fireComplete = useCallback(async () => {
-    playCartoonFeedback('nitro', profile?.sfxEnabled ?? true);
+    playCartoonFeedback('nitro', sfxEnabledRef.current);
     try {
-      await onComplete();
+      await onCompleteRef.current();
     } finally {
       setTimeout(() => {
         translateX.value = withSpring(0, { damping: 14, stiffness: 140 });
-        isCompleted.value = false;
-        lastHapticStep.value = 0;
-        setPhaseLabel(label);
+        isCompletedRef.current = false;
+        lastHapticStepRef.current = 0;
+        setPhaseLabel(labelRef.current);
       }, 650);
     }
-  }, [onComplete, profile?.sfxEnabled, translateX, isCompleted, lastHapticStep, label]);
+  }, [translateX]);
 
-  const panGesture = Gesture.Pan()
-    .enabled(!disabled)
-    .onUpdate((e) => {
-      if (isCompleted.value) return;
-      const limit = maxSlideSV.value;
-      const clamped = Math.max(0, Math.min(e.translationX, limit));
-      translateX.value = clamped;
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () =>
+          !disabledRef.current && !isCompletedRef.current,
+        onMoveShouldSetPanResponder: (_, gs) =>
+          !disabledRef.current &&
+          !isCompletedRef.current &&
+          Math.abs(gs.dx) > 4,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderMove: (_, gs) => {
+          if (disabledRef.current || isCompletedRef.current) return;
+          const limit = maxSlideRef.current;
+          const clamped = Math.max(0, Math.min(gs.dx, limit));
+          translateX.value = clamped;
 
-      const pct = clamped / limit;
-      const step = pct < 0.3 ? 0 : pct < 0.75 ? 1 : 2;
-      if (step !== lastHapticStep.value) {
-        lastHapticStep.value = step;
-        runOnJS(triggerRevHaptic)();
-        runOnJS(updatePhaseText)(pct);
-      }
-    })
-    .onEnd(() => {
-      if (isCompleted.value) return;
-      const limit = maxSlideSV.value;
-      const pct = translateX.value / limit;
-      if (pct >= 0.88) {
-        isCompleted.value = true;
-        translateX.value = withSpring(limit, { damping: 14, stiffness: 220 });
-        runOnJS(updatePhaseText)(1);
-        runOnJS(fireComplete)();
-      } else {
-        translateX.value = withSpring(0, { damping: 14, stiffness: 160 });
-        lastHapticStep.value = 0;
-        runOnJS(updatePhaseText)(0);
-      }
-    });
+          const pct = clamped / limit;
+          const step = pct < 0.3 ? 0 : pct < 0.75 ? 1 : 2;
+          if (step !== lastHapticStepRef.current) {
+            lastHapticStepRef.current = step;
+            playCartoonFeedback('rev', sfxEnabledRef.current);
+            updatePhaseText(pct);
+          }
+        },
+        onPanResponderRelease: (_, gs) => {
+          if (disabledRef.current || isCompletedRef.current) return;
+          const limit = maxSlideRef.current;
+          const clamped = Math.max(0, Math.min(gs.dx, limit));
+          const pct = clamped / limit;
+          if (pct >= 0.85) {
+            isCompletedRef.current = true;
+            translateX.value = withSpring(limit, { damping: 14, stiffness: 220 });
+            updatePhaseText(1);
+            fireComplete();
+          } else {
+            translateX.value = withSpring(0, { damping: 14, stiffness: 160 });
+            lastHapticStepRef.current = 0;
+            updatePhaseText(0);
+          }
+        },
+        onPanResponderTerminate: () => {
+          if (isCompletedRef.current) return;
+          translateX.value = withSpring(0, { damping: 14, stiffness: 160 });
+          lastHapticStepRef.current = 0;
+          updatePhaseText(0);
+        },
+      }),
+    [translateX, updatePhaseText, fireComplete]
+  );
 
   const progressFillStyle = useAnimatedStyle(() => {
     const pct = translateX.value / maxSlideSV.value;
@@ -244,120 +285,121 @@ export const FortunerSlider: React.FC<FortunerSliderProps> = ({
         <Text style={styles.flagEmoji}>🏁</Text>
       </View>
 
-      <GestureDetector gesture={panGesture}>
-        <Animated.View style={[styles.thumb, thumbStyle]}>
-          <Animated.View style={[styles.effectLeft, sadSmokeStyle]}>
-            <Svg width={24} height={24} viewBox="0 0 24 24">
-              <Circle cx="16" cy="14" r="5" fill="#BDC3C7" opacity={0.85} />
-              <Circle cx="8" cy="11" r="4" fill="#95A5A6" opacity={0.7} />
-            </Svg>
-          </Animated.View>
-
-          <Animated.View style={[styles.effectLeft, mudSplashStyle]}>
-            <Svg width={26} height={26} viewBox="0 0 26 26">
-              <Circle cx="18" cy="18" r="4" fill="#5C4028" />
-              <Circle cx="10" cy="12" r="3" fill="#8B623D" />
-              <Circle cx="15" cy="7" r="2.5" fill="#F1C40F" />
-            </Svg>
-          </Animated.View>
-
-          <Animated.View style={[styles.effectLeft, nitroFlameStyle]}>
-            <Svg width={30} height={26} viewBox="0 0 30 26">
-              <Path
-                d="M28 8 L4 13 L28 18 L20 13 Z"
-                fill="#00E5FF"
-                stroke="#14241B"
-                strokeWidth="1.5"
-              />
-              <Path d="M28 10 L12 13 L28 16 Z" fill="#FFFFFF" />
-            </Svg>
-          </Animated.View>
-
-          <Svg width={THUMB_WIDTH} height={60} viewBox="0 0 92 60">
-            <Rect x="27" y="4" width="38" height="4" rx="2" fill="#14241B" />
-            <Circle cx="34" cy="4" r="2.5" fill="#F1C40F" stroke="#14241B" strokeWidth="1" />
-            <Circle cx="46" cy="4" r="2.5" fill="#F1C40F" stroke="#14241B" strokeWidth="1" />
-            <Circle cx="58" cy="4" r="2.5" fill="#F1C40F" stroke="#14241B" strokeWidth="1" />
-
-            <Path
-              d="M22 24 L28 9 L64 9 L70 24 Z"
-              fill="#F8FAF9"
-              stroke="#14241B"
-              strokeWidth="2.5"
-            />
-            <Path
-              d="M26 22 L30 12 L62 12 L66 22 Z"
-              fill="#2C3E50"
-              stroke="#14241B"
-              strokeWidth="2"
-            />
-
-            <Rect
-              x="12"
-              y="22"
-              width="68"
-              height="27"
-              rx="7"
-              fill="#F8FAF9"
-              stroke="#14241B"
-              strokeWidth="2.5"
-            />
-
-            <Rect x="6" y="20" width="7" height="6" rx="2" fill="#F8FAF9" stroke="#14241B" strokeWidth="2" />
-            <Rect x="79" y="20" width="7" height="6" rx="2" fill="#F8FAF9" stroke="#14241B" strokeWidth="2" />
-
-            <AnimatedRect
-              x="16"
-              y="29"
-              width="14"
-              height="8"
-              rx="3"
-              stroke="#14241B"
-              strokeWidth="2"
-              animatedProps={headlightProps}
-            />
-            <AnimatedRect
-              x="62"
-              y="29"
-              width="14"
-              height="8"
-              rx="3"
-              stroke="#14241B"
-              strokeWidth="2"
-              animatedProps={headlightProps}
-            />
-
-            <AnimatedPath
-              stroke="#14241B"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              animatedProps={leftBrowProps}
-            />
-            <AnimatedPath
-              stroke="#14241B"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              animatedProps={rightBrowProps}
-            />
-
-            <Rect x="32" y="29" width="28" height="10" rx="2" fill="#14241B" />
-            <Rect x="36" y="32" width="20" height="2" fill="#BDC3C7" />
-
-            <AnimatedPath
-              fill="none"
-              stroke="#14241B"
-              strokeWidth="3"
-              strokeLinecap="round"
-              animatedProps={grilleMouthProps}
-            />
-
-            <Rect x="15" y="47" width="15" height="11" rx="3" fill="#14241B" />
-            <Rect x="62" y="47" width="15" height="11" rx="3" fill="#14241B" />
-            <AnimatedCircle cx="22.5" cy="52" fill="#95A5A6" animatedProps={wheelDotProps} />
-            <AnimatedCircle cx="69.5" cy="52" fill="#95A5A6" animatedProps={wheelDotProps} />
+      <Animated.View
+        {...panResponder.panHandlers}
+        style={[styles.thumb, thumbStyle]}
+      >
+        <Animated.View style={[styles.effectLeft, sadSmokeStyle]}>
+          <Svg width={24} height={24} viewBox="0 0 24 24">
+            <Circle cx="16" cy="14" r="5" fill="#BDC3C7" opacity={0.85} />
+            <Circle cx="8" cy="11" r="4" fill="#95A5A6" opacity={0.7} />
           </Svg>
         </Animated.View>
-      </GestureDetector>
+
+        <Animated.View style={[styles.effectLeft, mudSplashStyle]}>
+          <Svg width={26} height={26} viewBox="0 0 26 26">
+            <Circle cx="18" cy="18" r="4" fill="#5C4028" />
+            <Circle cx="10" cy="12" r="3" fill="#8B623D" />
+            <Circle cx="15" cy="7" r="2.5" fill="#F1C40F" />
+          </Svg>
+        </Animated.View>
+
+        <Animated.View style={[styles.effectLeft, nitroFlameStyle]}>
+          <Svg width={30} height={26} viewBox="0 0 30 26">
+            <Path
+              d="M28 8 L4 13 L28 18 L20 13 Z"
+              fill="#00E5FF"
+              stroke="#14241B"
+              strokeWidth="1.5"
+            />
+            <Path d="M28 10 L12 13 L28 16 Z" fill="#FFFFFF" />
+          </Svg>
+        </Animated.View>
+
+        <Svg width={THUMB_WIDTH} height={60} viewBox="0 0 92 60">
+          <Rect x="27" y="4" width="38" height="4" rx="2" fill="#14241B" />
+          <Circle cx="34" cy="4" r="2.5" fill="#F1C40F" stroke="#14241B" strokeWidth="1" />
+          <Circle cx="46" cy="4" r="2.5" fill="#F1C40F" stroke="#14241B" strokeWidth="1" />
+          <Circle cx="58" cy="4" r="2.5" fill="#F1C40F" stroke="#14241B" strokeWidth="1" />
+
+          <Path
+            d="M22 24 L28 9 L64 9 L70 24 Z"
+            fill="#F8FAF9"
+            stroke="#14241B"
+            strokeWidth="2.5"
+          />
+          <Path
+            d="M26 22 L30 12 L62 12 L66 22 Z"
+            fill="#2C3E50"
+            stroke="#14241B"
+            strokeWidth="2"
+          />
+
+          <Rect
+            x="12"
+            y="22"
+            width="68"
+            height="27"
+            rx="7"
+            fill="#F8FAF9"
+            stroke="#14241B"
+            strokeWidth="2.5"
+          />
+
+          <Rect x="6" y="20" width="7" height="6" rx="2" fill="#F8FAF9" stroke="#14241B" strokeWidth="2" />
+          <Rect x="79" y="20" width="7" height="6" rx="2" fill="#F8FAF9" stroke="#14241B" strokeWidth="2" />
+
+          <AnimatedRect
+            x="16"
+            y="29"
+            width="14"
+            height="8"
+            rx="3"
+            stroke="#14241B"
+            strokeWidth="2"
+            animatedProps={headlightProps}
+          />
+          <AnimatedRect
+            x="62"
+            y="29"
+            width="14"
+            height="8"
+            rx="3"
+            stroke="#14241B"
+            strokeWidth="2"
+            animatedProps={headlightProps}
+          />
+
+          <AnimatedPath
+            stroke="#14241B"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            animatedProps={leftBrowProps}
+          />
+          <AnimatedPath
+            stroke="#14241B"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            animatedProps={rightBrowProps}
+          />
+
+          <Rect x="32" y="29" width="28" height="10" rx="2" fill="#14241B" />
+          <Rect x="36" y="32" width="20" height="2" fill="#BDC3C7" />
+
+          <AnimatedPath
+            fill="none"
+            stroke="#14241B"
+            strokeWidth="3"
+            strokeLinecap="round"
+            animatedProps={grilleMouthProps}
+          />
+
+          <Rect x="15" y="47" width="15" height="11" rx="3" fill="#14241B" />
+          <Rect x="62" y="47" width="15" height="11" rx="3" fill="#14241B" />
+          <AnimatedCircle cx="22.5" cy="52" fill="#95A5A6" animatedProps={wheelDotProps} />
+          <AnimatedCircle cx="69.5" cy="52" fill="#95A5A6" animatedProps={wheelDotProps} />
+        </Svg>
+      </Animated.View>
     </View>
   );
 };
