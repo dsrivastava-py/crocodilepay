@@ -153,7 +153,7 @@ export const RootNavigator: React.FC = () => {
       <Stack.Screen
         name="ProfileModal"
         component={ProfileModalScreen}
-        options={{ presentation: 'modal' }}
+        options={{ animation: 'slide_from_bottom' }}
       />
     </Stack.Navigator>
   );
